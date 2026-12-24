@@ -1486,6 +1486,8 @@ void CanonicalSimplifier::Reset() {
   impl_->ResetContext();
 }
 
+void CanonicalSimplifier::ClearQueryCache() { impl_->ClearQueryCache(); }
+
 void CanonicalSimplifier::CopyFrom(const CanonicalSimplifier& other) {
   impl_->CopyFrom(*other.impl_);
 }

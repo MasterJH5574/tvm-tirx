@@ -174,5 +174,72 @@ def test_simplify_float_division():
     tvm_tirx.ir.assert_structural_equal(ry, sy)
 
 
+def _select(condition, true_value, false_value):
+    return tirx.Select(condition, true_value, false_value)
+
+
+def _running_maximum(xs, compare):
+    value = xs[0]
+    for x in xs[1:]:
+        value = _select(compare(x, value), x, value)
+    return value
+
+
+@pytest.mark.parametrize("compare", [lambda x, y: y < x, lambda x, y: x > y])
+def test_nested_select_conditions_stay_fast(compare):
+    """The work follows the size of the expression, which doubles with each level."""
+    visited = []
+    for levels in (3, 4, 5):
+        xs = [tirx.Var(f"x{i}", "int32") for i in range(levels + 1)]
+        analyzer = tvm_tirx.sym.Analyzer()
+        analyzer.simplify(_running_maximum(xs, compare))
+        visited.append(analyzer.rewrite_simplify_stats.nodes_visited)
+    # Without reuse of a Select's result, each level multiplies the work by 16.
+    assert all(after < 5 * before for before, after in zip(visited, visited[1:])), visited
+
+
+def test_reused_select_follows_nested_conditions():
+    """The result inside a branch is dropped on leaving it, also between equal conditions."""
+    a, b, x, y, z = (tirx.Var(name, "int32") for name in "abxyz")
+    shared = _select(x < 5, y, z)
+    inner = _select(b < 0, shared, shared * 2)
+    expression = _select(a < 0, _select(x < 3, inner, inner), _select(x >= 8, inner, inner))
+    small = _select(b < 0, y, y * 2)
+    large = _select(b < 0, z, z * 2)
+    at_least_8 = tirx.LE(tvm_tirx.ir.IntImm("int32", 8), x)
+    expected = _select(a < 0, _select(x < 3, small, inner), _select(at_least_8, large, inner))
+    tvm_tirx.ir.assert_structural_equal(tvm_tirx.sym.Analyzer().simplify(expression), expected)
+
+
+def test_reused_select_follows_let_bindings():
+    """A Let gives its variable a value for its body only."""
+    x, y, z, w = (tirx.Var(name, "int32") for name in "xyzw")
+    shared = _select(x < 5, y, z)
+    analyzer = tvm_tirx.sym.Analyzer()
+    bound = tirx.Let(x, tvm_tirx.ir.IntImm("int32", 1), shared)
+    expression = _select(w < 0, _select(shared < 0, bound, shared), shared * 3)
+    expected = _select(w < 0, _select(shared < 0, y, shared), shared * 3)
+    tvm_tirx.ir.assert_structural_equal(analyzer.simplify(expression), expected)
+
+
+def test_reused_select_follows_the_constraint_context():
+    """Facts that change between two queries change the result of the same object."""
+    x, y, z = (tirx.Var(name, "int32") for name in "xyz")
+    shared = _select(x < 5, y, z)
+    analyzer = tvm_tirx.sym.Analyzer()
+    for value, expected in ((None, shared), (1, y), (None, shared), (9, z), (None, shared)):
+        context = tvm_tirx.sym.ConstraintContext()
+        if value is not None:
+            context.append(tvm_tirx.sym.BindingConstraint(x, tvm_tirx.ir.IntImm("int32", value)))
+        analyzer.sync_constraint_context(context)
+        tvm_tirx.ir.assert_structural_equal(analyzer.simplify(shared), expected)
+    context = tvm_tirx.sym.ConstraintContext()
+    analyzer.sync_constraint_context(context)
+    tvm_tirx.ir.assert_structural_equal(analyzer.simplify(shared), shared)
+    context.append(tvm_tirx.sym.PredicateConstraint(x < 2))
+    analyzer.sync_constraint_context(context)
+    tvm_tirx.ir.assert_structural_equal(analyzer.simplify(shared), y)
+
+
 if __name__ == "__main__":
     tvm_tirx.testing.main()

@@ -30,6 +30,7 @@
 #include <tvm/sym/analyzer.h>
 
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace tvm {
@@ -136,7 +137,9 @@ inline void CollectDerivedConstraintFacts(const PrimExpr& condition, std::vector
 class TempConstraintScope {
  public:
   explicit TempConstraintScope(AnalyzerObj* analyzer)
-      : analyzer_(analyzer), mark_(analyzer->temp_constraints_.size()) {
+      : analyzer_(analyzer),
+        mark_(analyzer->temp_constraints_.size()),
+        id_mark_(analyzer->temp_constraints_id_) {
     ++analyzer_->active_queries_;
   }
   TempConstraintScope(const TempConstraintScope&) = delete;
@@ -144,27 +147,36 @@ class TempConstraintScope {
   ~TempConstraintScope() {
     analyzer_->temp_constraints_.erase(analyzer_->temp_constraints_.begin() + mark_,
                                        analyzer_->temp_constraints_.end());
-    --analyzer_->active_queries_;
+    analyzer_->temp_constraints_id_ = id_mark_;
+    // Durable premises can change only between queries.
+    if (--analyzer_->active_queries_ == 0) analyzer_->ClearQueryCaches();
   }
   static const std::vector<Constraint>& Query(const AnalyzerObj* analyzer) {
     return analyzer->temp_constraints_;
   }
+  // Equal numbers within one query mean the same temporary premises.
+  static int64_t QueryId(const AnalyzerObj* analyzer) { return analyzer->temp_constraints_id_; }
   void AddPredicate(const PrimExpr& condition) {
     // Normalize against the incoming environment before exposing the new facts.
     for (const PrimExpr& fact : analyzer_->PreparePredicate(condition))
-      analyzer_->temp_constraints_.push_back(PredicateConstraint(fact));
+      Push(PredicateConstraint(fact));
   }
   void AddBinding(const Var& var, const PrimExpr& value) {
     if (SideEffect(value) > CallEffectKind::kPure) return;
     // Let definitions use distinct SSA identities; evaluate the RHS in the outer scope.
     PrimExpr simplified = analyzer_->Simplify(value);
-    if (!simplified.same_as(var))
-      analyzer_->temp_constraints_.push_back(BindingConstraint(var, simplified));
+    if (!simplified.same_as(var)) Push(BindingConstraint(var, simplified));
   }
 
  private:
+  void Push(Constraint fact) {
+    analyzer_->temp_constraints_.push_back(std::move(fact));
+    analyzer_->temp_constraints_id_ = ++analyzer_->last_temp_constraints_id_;
+  }
+
   AnalyzerObj* analyzer_;
   size_t mark_;
+  int64_t id_mark_;
 };
 
 }  // namespace detail

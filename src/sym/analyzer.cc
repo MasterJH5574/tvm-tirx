@@ -194,6 +194,11 @@ void AnalyzerObj::IngestConstraint(const Constraint& fact) {
   }
 }
 
+void AnalyzerObj::ClearQueryCaches() {
+  rewrite_simplify.ClearQueryCache();
+  canonical_simplify.ClearQueryCache();
+}
+
 std::vector<PrimExpr> AnalyzerObj::PreparePredicate(const PrimExpr& predicate) {
   // assume_always promises truth, not stable values of mutable reads. Until
   // translation models that distinction, effectful facts are conservatively ignored.

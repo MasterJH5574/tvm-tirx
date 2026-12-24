@@ -324,6 +324,8 @@ class RewriteSimplifier {
   TVM_TIRX_DLL ~RewriteSimplifier();
   // Copy durable facts/settings into this backend without sharing mutable query state.
   void CopyFrom(const RewriteSimplifier& other);
+  // Drop results that were reused within one query.
+  void ClearQueryCache();
   class Impl;
   // Owned backend state; its definition stays inside the compiler library.
   ffi::ObjectPtr<Impl> impl_;
@@ -353,6 +355,8 @@ class CanonicalSimplifier {
   TVM_TIRX_DLL ~CanonicalSimplifier();
   // Copy durable facts/settings into this backend without sharing mutable query state.
   void CopyFrom(const CanonicalSimplifier& other);
+  // Drop results that were reused within one query.
+  void ClearQueryCache();
   class Impl;
   // Owned backend state; its definition stays inside the compiler library.
   ffi::ObjectPtr<Impl> impl_;
@@ -724,10 +728,17 @@ class TVM_TIRX_DLL AnalyzerObj : public ffi::Object {
   void IngestConstraint(const Constraint& constraint);
   // Normalize and derive predicate facts using only the already valid prefix.
   std::vector<PrimExpr> PreparePredicate(const PrimExpr& condition);
+  // Drop results that were reused within the query that ends.
+  void ClearQueryCaches();
   // Accepted premise prefix, advanced after each fact during synchronization.
   ConstraintContext last_snapshot_;
   // Query-local premises, managed in LIFO order by TempConstraintScope.
   std::vector<Constraint> temp_constraints_;
+  // Identity of the current temp_constraints_ list. Every added premise takes a new
+  // number, and leaving its scope restores the number before it.
+  int64_t temp_constraints_id_{0};
+  // Last number given out; never reused.
+  int64_t last_temp_constraints_id_{0};
   // Prevent reentry and reuse after an incomplete synchronization.
   bool synchronizing_{false};
   // Nested query count; synchronization requires zero active queries.
