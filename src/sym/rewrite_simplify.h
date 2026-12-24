@@ -31,6 +31,8 @@
 #include <tvm/sym/analyzer.h>
 
 #include <algorithm>
+#include <functional>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -138,6 +140,11 @@ class RewriteSimplifier::Impl : public SimplifierBase {
 
   AnalyzerObj* owner() const { return analyzer_; }
 
+  void ClearQueryCache() {
+    // A fresh table: clearing one that was large costs its size again in every later query.
+    if (!select_cache_.empty()) select_cache_ = decltype(select_cache_)();
+  }
+
   void ResetContext() {
     var_map_.clear();
     literal_constraints_.clear();
@@ -165,6 +172,35 @@ class RewriteSimplifier::Impl : public SimplifierBase {
         << "RewriteSimplifier exceeded maximum number of rewrites allowed ("
         << maximum_rewrite_steps_ << ")";
   }
+
+  // Result of a Select under one list of temporary premises at one recursion depth.
+  // A comparison simplifies its operands again, and a Select simplifies its condition
+  // several times. Without reuse, the work grows by a constant factor for each level of
+  // Selects whose conditions contain Selects.
+  struct SelectKey {
+    const ffi::Object* node;
+    int64_t constraints_id;
+    int64_t recur_depth;
+    bool operator==(const SelectKey& other) const {
+      return node == other.node && constraints_id == other.constraints_id &&
+             recur_depth == other.recur_depth;
+    }
+  };
+  struct SelectKeyHash {
+    size_t operator()(const SelectKey& key) const {
+      size_t hash = std::hash<const void*>()(key.node);
+      hash = hash * 1000003 ^ std::hash<int64_t>()(key.constraints_id);
+      return hash * 1000003 ^ std::hash<int64_t>()(key.recur_depth);
+    }
+  };
+  struct SelectResult {
+    // Keeps the address in the key from being used by another node.
+    PrimExpr node;
+    // Empty when simplification leaves the node unchanged.
+    std::optional<ffi::Any> value;
+  };
+  // Valid within one outermost query, because durable premises cannot change during it.
+  std::unordered_map<SelectKey, SelectResult, SelectKeyHash> select_cache_;
 
   // counter to record recursive rewrite depth.
   int64_t recur_depth_{0};

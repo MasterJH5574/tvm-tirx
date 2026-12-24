@@ -237,7 +237,26 @@ CompareResult RewriteSimplifier::Impl::TryCompare(const PrimExpr& x, int64_t val
 UnchangedOr<ffi::Any> RewriteSimplifier::Impl::Mutate(ffi::AnyView value,
                                                       InplaceMode inplace_mode) {
   ++stats_.nodes_visited;
-  return SimplifierBase::Mutate(value, inplace_mode);
+  // An in-place update changes the node, so its result cannot be kept under the node.
+  const auto* select = value.as<prim::SelectObj>();
+  if (select == nullptr || inplace_mode == InplaceMode::kAllow) {
+    return SimplifierBase::Mutate(value, inplace_mode);
+  }
+  const SelectKey key{select, detail::TempConstraintScope::QueryId(analyzer_), recur_depth_};
+  if (auto it = select_cache_.find(key); it != select_cache_.end()) {
+    if (!it->second.value) return ffi::Unchanged();
+    return ffi::Any(*it->second.value);
+  }
+  SelectResult result{ffi::GetRef<PrimExpr>(select), std::nullopt};
+  UnchangedOr<ffi::Any> simplified = SimplifierBase::Mutate(value, inplace_mode);
+  if (simplified.IsUnchanged()) {
+    select_cache_.emplace(key, std::move(result));
+    return ffi::Unchanged();
+  }
+  result.value = std::move(simplified).ValueUnchecked();
+  ffi::Any output = *result.value;
+  select_cache_.emplace(key, std::move(result));
+  return output;
 }
 
 void RewriteSimplifier::Impl::SetBinding(const Var& var, const PrimExpr& info, bool can_override) {
@@ -2432,6 +2451,8 @@ void RewriteSimplifier::Reset() {
   // Substitutions and literals may depend on removed facts; keep rewrite limits.
   impl_->ResetContext();
 }
+
+void RewriteSimplifier::ClearQueryCache() { impl_->ClearQueryCache(); }
 
 void RewriteSimplifier::CopyFrom(const RewriteSimplifier& other) { impl_->CopyFrom(*other.impl_); }
 
