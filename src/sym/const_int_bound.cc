@@ -35,6 +35,7 @@
 #include <numeric>
 #include <optional>
 
+#include "cast_helpers.h"
 #include "constraint_extract.h"
 #include "constraint_helpers.h"
 #include "int_operator.h"
@@ -227,7 +228,10 @@ class ConstIntBoundAnalyzer::Impl final
       a = Dispatch(op->value);
     }
 
-    Entry b = Everything(op->ty.as_or_throw<PrimType>());
+    PrimType to = op->ty.as_or_throw<PrimType>();
+    Entry b = Everything(to);
+    // The bound of the value holds for the result only if the cast keeps every value in it.
+    if (!CastKeepsValue(a.min_value, a.max_value, op->value.ty(), to)) return b;
     return Intersect(a, b);
   }
 
