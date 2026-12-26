@@ -38,6 +38,7 @@
 #include <unordered_set>
 #include <utility>
 
+#include "cast_helpers.h"
 #include "constraint_extract.h"
 #include "constraint_helpers.h"
 #include "int_operator.h"
@@ -579,6 +580,19 @@ class IntervalSetEvaluator : public tvm::ExprFunctor<IntervalSet(const Expr&)> {
       if (value_set->IsEmpty()) return value_set;
       return IntervalSet::SinglePoint(
           prim::cast(value_set->min_value, op->ty.as_or_throw<PrimType>()));
+    }
+    PrimType from = op->value.ty();
+    PrimType to = op->ty.as_or_throw<PrimType>();
+    if (CastCanChangeValue(from, to)) {
+      // The cast of the end points bounds the result only if no value between them wraps around.
+      if (!value_set->HasLowerBound() || !value_set->HasUpperBound()) {
+        return IntervalSet::Everything();
+      }
+      ConstIntBound lower = analyzer_->const_int_bound(value_set->min_value);
+      ConstIntBound upper = analyzer_->const_int_bound(value_set->max_value);
+      if (!CastKeepsValue(lower->min_value, upper->max_value, from, to)) {
+        return IntervalSet::Everything();
+      }
     }
     PrimExpr min_value = value_set->HasLowerBound()
                              ? prim::cast(value_set->min_value, op->ty.as_or_throw<PrimType>())

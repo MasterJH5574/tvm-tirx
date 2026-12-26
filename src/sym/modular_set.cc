@@ -29,12 +29,14 @@
 #include <tvm/ir/prim/pattern_match.h>
 #include <tvm/sym/analyzer.h>
 
+#include <algorithm>
 #include <limits>
 #include <numeric>
 #include <optional>
 #include <unordered_map>
 #include <utility>
 
+#include "cast_helpers.h"
 #include "constraint_helpers.h"
 
 namespace tvm {
@@ -191,7 +193,23 @@ class ModularSetAnalyzer::Impl final
     return Dispatch(op->body);
   }
 
-  Entry Dispatch_(const prim::CastObj* op) final { return Dispatch(op->value); }
+  Entry Dispatch_(const prim::CastObj* op) final {
+    Entry value = Dispatch(op->value);
+    PrimType from = op->value.ty();
+    PrimType to = op->ty.as_or_throw<PrimType>();
+    if (!CastCanChangeValue(from, to)) return value;
+    // A cast that wraps around adds a multiple of 2^bits, so that only the power of two in the
+    // coefficient is left. A coefficient of 0 is a multiple of each power of two.
+    int64_t coeff = 1;
+    if (!to.MatchesCode(DLDataTypeCode::kDLBool)) {
+      coeff = int64_t{1} << std::min(to.bits(), 62);
+      if (value.coeff != 0) coeff = std::min(coeff, value.coeff & -value.coeff);
+    }
+    if (coeff == value.coeff) return value;
+    ConstIntBound bound = parent_->const_int_bound(op->value);
+    if (CastKeepsValue(bound->min_value, bound->max_value, from, to)) return value;
+    return Entry(coeff, value.base);
+  }
 
   Entry Dispatch_(const IntImmObj* op) final {
     if (auto value = op->value.as<int64_t>(); value.has_value()) return Entry(0, *value);

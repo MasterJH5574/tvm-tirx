@@ -126,7 +126,7 @@ class TestCastBound(BaseCompare):
 
     @pytest.fixture(
         params=[
-            TestCase(tmod(x, 3).astype("uint32"), (0, 2)),
+            TestCase(tmod(x, 3).astype("uint32"), (0, (1 << 32) - 1)),
             TestCase(tmod(x, 3).astype("float32").astype("int32"), (-2, 2)),
         ],
         scope="session",
@@ -522,6 +522,35 @@ class TestModularSetBound(BaseCompare):
     )
     def test_case(self, request):
         return request.param
+
+
+@pytest.mark.parametrize(
+    "source, value_range, target, bound",
+    [
+        # The value may not fit: any value of the target type is possible.
+        ("uint32", None, "int32", (-(1 << 31), (1 << 31) - 1)),
+        ("uint64", None, "int64", (ConstIntBound.NEG_INF, ConstIntBound.POS_INF)),
+        ("uint32", None, "uint8", (0, 255)),
+        ("int64", (0, 1 << 40), "int32", (-(1 << 31), (1 << 31) - 1)),
+        ("int32", (-8, 7), "uint32", (0, (1 << 32) - 1)),
+        # The value fits: its bound is kept.
+        ("uint32", (0, 7), "int32", (0, 7)),
+        ("int32", (0, 7), "uint32", (0, 7)),
+        ("int64", (-8, 7), "int32", (-8, 7)),
+        ("uint32", None, "int64", (0, (1 << 32) - 1)),
+        ("int32", (-8, 7), "int64", (-8, 7)),
+    ],
+)
+def test_integer_cast_bound(source, value_range, target, bound):
+    analyzer = tvm_tirx.sym.Analyzer()
+    x = tvm_tirx.tirx.Var("x", source)
+    if value_range is not None:
+        low, high = (tvm_tirx.tirx.const(value, source) for value in value_range)
+        context = tvm_tirx.sym.ConstraintContext()
+        context.append(tvm_tirx.sym.RangeConstraint(x, tvm_tirx.ir.Range(low, high + 1)))
+        analyzer.sync_constraint_context(context)
+    result = analyzer.const_int_bound(x.astype(target))
+    assert (result.min_value, result.max_value) == bound
 
 
 if __name__ == "__main__":
