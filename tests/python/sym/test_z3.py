@@ -679,6 +679,82 @@ def test_z3_constant_signed_right_shift(bits, shift):
         assert solver.check(at_value, z3.Int("result") != expected) == z3.unsat
 
 
+@pytest.mark.parametrize("bits", [8, 32, 64])
+def test_z3_unsigned_bit_operations_are_not_negative(bits):
+    analyzer = Analyzer()
+    _require_z3(analyzer)
+
+    dtype = f"uint{bits}"
+    x = tirx.Var("x", dtype)
+    zero, one, top = (tvm_tirx.ir.IntImm(dtype, value) for value in (0, 1, 1 << (bits - 1)))
+    # Each value is 2 ** (bits - 1) or more for some x, which is negative in the signed type.
+    assert not analyzer.can_prove(tirx.bitwise_and(x, top) <= zero)
+    for value in [
+        tirx.bitwise_or(x, top),
+        tirx.bitwise_xor(x, top),
+        tirx.bitwise_not(x),
+        tirx.shift_left(x, one),
+    ]:
+        assert not analyzer.can_prove(value < top)
+
+
+def test_z3_unsigned_bit_operation_in_comparison():
+    analyzer = Analyzer()
+    _require_z3(analyzer)
+
+    a = tirx.Var("a", "int64")
+    x = tirx.Var("x", "uint32")
+    # The sign bit of x is 0 or 2 ** 31. It must not be dropped as a remainder below 4.
+    sign_bit = tirx.bitwise_and(x, tvm_tirx.ir.IntImm("uint32", 1 << 31))
+    condition = a * 4 + sign_bit.astype("int64") < 16
+    tvm_tirx.ir.assert_structural_equal(analyzer.simplify(condition), condition)
+
+
+def test_z3_cast_to_or_from_unsigned_wraps():
+    analyzer = Analyzer()
+    analyzer_context = tvm_tirx.sym.ConstraintContext()
+    _require_z3(analyzer)
+
+    x = tirx.Var("x", "uint32")
+    with_sign_bit = tirx.bitwise_or(x, tvm_tirx.ir.IntImm("uint32", 1 << 31))
+    # A value of 2 ** 31 or more is negative as an int32.
+    assert not analyzer.can_prove(with_sign_bit.astype("int32") > 5)
+    assert not analyzer.can_prove(x.astype("uint8").astype("uint32") == x)
+
+    i = tirx.Var("i", "int32")
+    n = tirx.Var("n", "int32")
+    analyzer_context.append(tvm_tirx.sym.RangeConstraint(i, tvm_tirx.ir.Range(-8, 0)))
+    analyzer_context.append(tvm_tirx.sym.RangeConstraint(n, tvm_tirx.ir.Range(0, 8)))
+    analyzer.sync_constraint_context(analyzer_context)
+    # -1 as a uint32 is 2 ** 32 - 1, and a value in the range of both types stays the same.
+    assert analyzer.can_prove(i.astype("uint32") > tvm_tirx.ir.IntImm("uint32", 100))
+    assert analyzer.can_prove(n.astype("uint32") < tvm_tirx.ir.IntImm("uint32", 8))
+    assert analyzer.can_prove(n.astype("uint32").astype("int32") == n)
+
+
+@pytest.mark.parametrize("bits", [8, 32, 64])
+def test_z3_unsigned_right_shift_value(bits):
+    z3 = pytest.importorskip("z3")
+    analyzer = Analyzer()
+    _require_z3(analyzer)
+
+    dtype = f"uint{bits}"
+    x, n, result = (tirx.Var(name, dtype) for name in ("x", "n", "result"))
+    # The dump asserts the negation of its argument, so it defines result == x >> n.
+    smt = analyzer.get_smtlib2(result != tirx.shift_right(x, n))
+    definition = z3.And(*z3.parse_smt2_string(smt))
+    highest = (1 << bits) - 1
+    for value, shift in [(highest, 1), (highest, bits - 1), (1 << (bits - 1), 3), (5, 1)]:
+        for candidate in (value >> shift, (value >> shift) ^ 1):
+            at_value = z3.substitute(
+                definition,
+                (z3.Int("x"), z3.IntVal(value)),
+                (z3.Int("n"), z3.IntVal(shift)),
+                (z3.Int("result"), z3.IntVal(candidate)),
+            )
+            assert z3.is_true(z3.simplify(at_value)) == (candidate == value >> shift)
+
+
 def test_z3_shift_left_lower_bound():
     analyzer = Analyzer()
     analyzer_context = tvm_tirx.sym.ConstraintContext()
