@@ -816,17 +816,39 @@ PrimExpr prim::IntegerAbs(PrimExpr x, Location loc) {
 #define DEF_MAKE_BINARY_OP(Node, Func) \
   def("prim." #Node, [](PrimExpr a, PrimExpr b, Location loc) { return (Func(a, b, loc)); })
 
-#define DEF_MAKE_BIT_OP(Node, Func)                                                                \
-  def_packed("prim." #Node, [](ffi::PackedArgs args, ffi::Any* ret) {                              \
-    bool lhs_is_int = args[0].type_index() == ffi::TypeIndex::kTVMFFIInt;                          \
-    bool rhs_is_int = args[1].type_index() == ffi::TypeIndex::kTVMFFIInt;                          \
-    if (lhs_is_int) {                                                                              \
-      *ret = (Func(args[0].cast<int>(), args[1].cast<PrimExpr>(), args[2].cast<Location>()));      \
-    } else if (rhs_is_int) {                                                                       \
-      *ret = (Func(args[0].cast<PrimExpr>(), args[1].cast<int>(), args[2].cast<Location>()));      \
-    } else {                                                                                       \
-      *ret = (Func(args[0].cast<PrimExpr>(), args[1].cast<PrimExpr>(), args[2].cast<Location>())); \
-    }                                                                                              \
+/*!
+ * \brief Give an integer literal of a bit operation the type of the other operand.
+ *
+ * The literal keeps its full value. A signed operand of at most 32 bits also takes a mask that is
+ * written as an unsigned 32-bit literal, such as 0xFFFF0000, by its 32-bit pattern.
+ */
+static PrimExpr MakeBitOpLiteral(PrimType ty, ffi::BigInt value, Location loc) {
+  if (ty.MatchesCode(DLDataTypeCode::kDLInt) && ty.bits() <= 32 &&
+      value > std::numeric_limits<int32_t>::max() &&
+      value <= std::numeric_limits<uint32_t>::max()) {
+    value = value - (ffi::BigInt(1) << 32);
+  }
+  return prim::MakeConst(ty, value, loc);
+}
+
+/*! \brief Whether an argument is a Python integer, of any size, instead of an expression. */
+static bool IsIntLiteral(const ffi::AnyView& arg) {
+  return arg.type_index() == ffi::TypeIndex::kTVMFFIInt ||
+         arg.type_index() == ffi::TypeIndex::kTVMFFIBigInt;
+}
+
+#define DEF_MAKE_BIT_OP(Node, Func)                                                          \
+  def_packed("prim." #Node, [](ffi::PackedArgs args, ffi::Any* ret) {                        \
+    Location loc = args[2].cast<Location>();                                                 \
+    if (IsIntLiteral(args[0])) {                                                             \
+      PrimExpr rhs = args[1].cast<PrimExpr>();                                               \
+      *ret = (Func(MakeBitOpLiteral(rhs.ty(), args[0].cast<ffi::BigInt>(), loc), rhs, loc)); \
+    } else if (IsIntLiteral(args[1])) {                                                      \
+      PrimExpr lhs = args[0].cast<PrimExpr>();                                               \
+      *ret = (Func(lhs, MakeBitOpLiteral(lhs.ty(), args[1].cast<ffi::BigInt>(), loc), loc)); \
+    } else {                                                                                 \
+      *ret = (Func(args[0].cast<PrimExpr>(), args[1].cast<PrimExpr>(), loc));                \
+    }                                                                                        \
   })
 
 TVM_FFI_STATIC_INIT_BLOCK() {

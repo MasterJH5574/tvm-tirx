@@ -367,6 +367,85 @@ def test_tir_op_bitwise():
     assert isinstance(expr, tirx.BitwiseXor)
 
 
+def _literal_value(expr):
+    """The value of an integer literal, which a vector type has inside a broadcast."""
+    return (expr.value if isinstance(expr, tvm_tirx.ir.prim.Broadcast) else expr).value
+
+
+@pytest.mark.parametrize("op", ["__and__", "__rand__", "__or__", "__ror__", "__xor__", "__rxor__"])
+@pytest.mark.parametrize(
+    "dtype, literal, value",
+    [
+        ("uint32", 0xFFFF0000, 0xFFFF0000),
+        ("uint32", 0xFFFFFFFF, 0xFFFFFFFF),
+        ("uint64", 0xFFFFFFFF, 0xFFFFFFFF),
+        ("uint64", 1 << 40, 1 << 40),
+        ("uint64", 1 << 63, 1 << 63),
+        ("uint64", 0xFFFFFFFF00000000, 0xFFFFFFFF00000000),
+        ("int64", 0xFFFFFFFF, 0xFFFFFFFF),
+        ("int64", 1 << 40, 1 << 40),
+        ("int64", -65536, -65536),
+        # A signed operand of at most 32 bits takes the pattern of an unsigned 32-bit mask.
+        ("int32", 0xFFFF0000, -65536),
+        ("int32", -65536, -65536),
+        ("int32", 255, 255),
+        ("int16", 0xFFFFFF00, -256),
+        ("int8", 0xFFFFFFF0, -16),
+        ("uint32x4", 0xFFFF0000, 0xFFFF0000),
+        ("uint64x2", 1 << 63, 1 << 63),
+        ("int64x2", 0xFFFFFFFF, 0xFFFFFFFF),
+        ("int32x4", 0xFFFF0000, -65536),
+        ("int16x2", 0xFFFFFF00, -256),
+    ],
+)
+def test_bitwise_literal_keeps_its_value(op, dtype, literal, value):
+    x = tirx.Var("x", dtype)
+    expr = getattr(x, op)(literal)
+    imm = expr.a if op.startswith("__r") else expr.b
+    assert _literal_value(imm) == value
+    assert expr.ty == imm.ty == x.ty
+
+
+@pytest.mark.parametrize("func", [tirx.bitwise_and, tirx.bitwise_or, tirx.bitwise_xor])
+def test_bitwise_function_literal(func):
+    x = tirx.Var("x", "int64")
+    assert func(x, 0xFFFFFFFF).b.value == 0xFFFFFFFF
+    assert func(1 << 40, x).a.value == 1 << 40
+    y = tirx.Var("y", "uint64")
+    assert func(y, 1 << 63).b.value == 1 << 63
+    assert func(1 << 63, y).a.value == 1 << 63
+
+
+def test_shift_literal_keeps_its_value():
+    x = tirx.Var("x", "int64")
+    for literal in (1 << 40, 0xFFFFFFFF, -1):
+        assert (literal >> x).a.value == literal
+        assert (literal << x).a.value == literal
+        assert tirx.shift_right(literal, x).a.value == literal
+        assert tirx.shift_left(literal, x).a.value == literal
+    assert ((1 << 63) >> tirx.Var("y", "uint64")).a.value == 1 << 63
+    assert (x >> 40).b.value == 40
+    with pytest.raises((RuntimeError, ValueError)):
+        x >> (1 << 32)
+
+
+@pytest.mark.parametrize(
+    "dtype, literal",
+    [
+        ("uint32", -1),
+        ("uint32", 1 << 32),
+        ("int32", 1 << 32),
+        ("int16", 0xFF00),
+        ("int8", 0xFFFFFF00),
+        ("int64", 1 << 63),
+        ("uint64", 1 << 64),
+    ],
+)
+def test_bitwise_literal_out_of_range(dtype, literal):
+    with pytest.raises((RuntimeError, ValueError)):
+        tirx.Var("x", dtype) & literal
+
+
 def test_tir_op_TVMBackendAllocWorkspace():
     expr = tirx.alloc_workspace(0, 1, 2, 3, 4)
     assert expr.op.name == "tirx.alloc_workspace"
