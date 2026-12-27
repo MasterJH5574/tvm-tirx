@@ -237,7 +237,24 @@ CompareResult RewriteSimplifier::Impl::TryCompare(const PrimExpr& x, int64_t val
 UnchangedOr<ffi::Any> RewriteSimplifier::Impl::Mutate(ffi::AnyView value,
                                                       InplaceMode inplace_mode) {
   ++stats_.nodes_visited;
-  return SimplifierBase::Mutate(value, inplace_mode);
+  // The condition of a Select or if_then_else is simplified several times: as it is, negated,
+  // and as the premise of each branch. Without reuse, nested conditions take exponential time.
+  const auto* call = value.as<CallObj>();
+  bool is_conditional =
+      value.as<prim::SelectObj>() || (call && call->op.same_as(prim::if_then_else_op()));
+  // An in-place update changes the expression, so its result cannot be kept.
+  if (!is_conditional || inplace_mode == InplaceMode::kAllow) {
+    return SimplifierBase::Mutate(value, inplace_mode);
+  }
+  const auto& premises = detail::TempConstraintScope::Query(analyzer_);
+  auto& results = detail::TempConstraintScope::ConditionalResults(analyzer_);
+  std::tuple key(static_cast<const void*>(this), value.cast<ffi::ObjectRef>(),
+                 premises.empty() ? ffi::ObjectRef() : ffi::ObjectRef(premises.back()),
+                 recur_depth_);
+  if (auto it = results.find(key); it != results.end()) return it->second;
+  ffi::Any result = SimplifierBase::Mutate(value, inplace_mode).ValueOrUnchanged(value);
+  results.emplace(std::move(key), result);
+  return result;
 }
 
 void RewriteSimplifier::Impl::SetBinding(const Var& var, const PrimExpr& info, bool can_override) {
