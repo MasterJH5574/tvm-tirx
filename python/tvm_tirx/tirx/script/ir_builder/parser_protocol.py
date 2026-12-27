@@ -493,13 +493,12 @@ def range_(*args: Any, annotations: dict[str, Any] | None = None) -> _shared_fra
         # serial constructs the omitted zero in the stop expression's dtype.
         # A Python zero would promote narrow typed bounds to int32.
         return serial(args[0], annotations=annotations)
-    elif len(args) == 2:
-        args = (*args, None)
-    elif len(args) != 3:
+    elif len(args) not in (2, 3):
         raise TypeError("range expects one to three arguments")
-    if isinstance(args[2], _python.int) and args[2] == 0:
+    step = args[2] if len(args) == 3 else None
+    if isinstance(step, _python.int) and step == 0:
         raise ValueError("range step cannot be zero")
-    return serial(args[0], args[1], step=args[2], annotations=annotations)
+    return serial(args[0], args[1], step=step, annotations=annotations)
 
 
 def _for(

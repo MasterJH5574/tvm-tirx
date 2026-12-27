@@ -744,9 +744,10 @@ class Call(_CallableExprWithOp):
         *,
         ty: "tvm_tirx.ir.Type | type[tvm_tirx.ir.Type] | str | None" = None,
     ) -> None:
-        self.__init_handle_by_constructor__(
-            _ffi_api.Call, *self._normalize_constructor_args(ty, op, args, attrs, ty_args, loc)
+        ty, op, args, attrs, ty_args, loc = self._normalize_constructor_args(
+            ty, op, args, attrs, ty_args, loc
         )
+        self.__init_handle_by_constructor__(_ffi_api.Call, ty, op, args, attrs, ty_args, loc)
 
     @staticmethod
     def _normalize_constructor_args(ty, op, args, attrs, ty_args, loc):

@@ -71,8 +71,8 @@ IRModuleFrame FindModuleFrame() {
   if (ffi::Optional<IRModuleFrame> frame = builder->FindFrame<IRModuleFrame>()) {
     return frame.value();
   } else {
-    TVM_FFI_THROW(ValueError) << "IRModule frame not find. Please ensure it"
-                              << " is called under I.ir_module()";
+    TVM_FFI_THROW(ValueError)
+        << "a function must be declared under I.ir_module(), but no module is open";
   }
   throw;
 }

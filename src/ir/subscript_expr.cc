@@ -50,8 +50,10 @@ TVM_FFI_STATIC_INIT_BLOCK() {
         static refl::TypeAttrColumn realize_column(tvm::type_attr::kExprSubscriptRealizeByTy);
         auto realize = tvm::type_attr::kExprSubscriptRealizeByTy.ValueFrom(
             realize_column[value->ty->type_index()]);
-        TVM_FFI_CHECK(realize.has_value(), TypeError)
-            << "Type " << value->ty->GetTypeKey() << " does not support subscript";
+        if (!realize.has_value()) {
+          TVM_FFI_THROW(TypeError)
+              << "an expression of type " << value->ty << " does not support subscript";
+        }
         ffi::ObjectRef result = (*realize)(value, slice, loc);
         TVM_FFI_CHECK(result.defined(), TypeError)
             << "__tvm_expr_subscript_realize__ for type " << value->ty->GetTypeKey()

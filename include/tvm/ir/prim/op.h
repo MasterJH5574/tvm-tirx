@@ -788,7 +788,10 @@ inline PrimExpr MakeConstScalar(PrimType dtype, ValueType value, Location loc = 
       return IntImm(dtype, ffi::BigInt(value), loc);
     }
     if (code == DLDataTypeCode::kDLUInt) {
-      TVM_FFI_ICHECK(value >= 0) << "cannot make uint from negative value " << value;
+      if (value < 0) {
+        TVM_FFI_THROW(ValueError) << "a " << dtype << " constant cannot have the negative value "
+                                  << value;
+      }
       return IntImm(dtype, ffi::BigInt(value), loc);
     }
     if (dtype.MatchesCode(DLDataTypeCode::kDLFloat, DLDataTypeCode::kDLFloat8_e3m4,

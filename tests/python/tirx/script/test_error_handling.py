@@ -29,11 +29,12 @@ import pytest
 import tvm_tirx
 from tvm_tirx.script import from_source
 from tvm_tirx.script import tirx as T
+from tvm_tirx.script.ir_builder import IRBuilder
 
 
 def test_optional_annotation_requires_jit_at_the_source_parameter():
     # Ordinary argument validation must reject Optional at its original parameter location.
-    with pytest.raises(TypeError, match=r"^T\.Optional is only supported by @T\.jit$") as caught:
+    with pytest.raises(TypeError, match=r"^T\.Optional is only supported by @T\.jit\n") as caught:
 
         @T.function
         def invalid(value: T.Optional(T.handle)):
@@ -268,3 +269,40 @@ def test_tensor_input_requires_shape_arg():
         @T.function
         def func(A: T.Tensor(dtype="int32")):
             T.evaluate(0)
+
+
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="needs the column range of a call")
+@pytest.mark.parametrize(
+    "body, expected",
+    [
+        (
+            "T.max(a, T.uint32)",
+            "T.max: 'b' must be a scalar expression or a number, but got the data type uint32\n"
+            "  in `T.max(a, T.uint32)`, where a = the variable 'a' of type uint32, "
+            "b = the data type uint32",
+        ),
+        ("T.max(a, a, a)", "T.max: 'loc' must be of type ir.Location, but got the variable 'a'"),
+        ("T.reinterpret(a, T.int32)", "'args[1]' must be an expression or a constant, but got"),
+        ("T.alloc_local((4, 'n'), 'uint32')", "'shape[1]' must be a scalar expression"),
+        # Both arguments are the rejected object, so the native text stays.
+        ("T.cast(a, a)", "Expected `ir.PrimType` but got `ir.Var"),
+        ("a & -1", "a T.uint32 constant cannot have the negative value -1\n  in `a & -1`, where"),
+        ("while T.uint32:\n        T.evaluate(0)", "\n  in `while T.uint32:`"),
+    ],
+)
+def test_failed_call_names_its_arguments(body, expected):
+    source = f"@T.function\ndef f(a: T.uint32):\n    {body}\n"
+    with pytest.raises((RuntimeError, TypeError, ValueError)) as caught:
+        from_source(source, {"T": T})
+    assert expected in str(caught.value)
+
+
+def test_failed_call_is_the_one_that_enters_an_excluded_library(tmp_path):
+    library = tmp_path / "library.py"
+    library.write_text("def larger(first, second):\n    return T.max(first, second)\n")
+    namespace = {"T": T}
+    exec(compile(library.read_text(), str(library), "exec"), namespace)
+    larger = namespace["larger"]
+    with pytest.raises(TypeError, match=r"in `larger\(1, T\.uint32\)`, where first = 1"):
+        with IRBuilder() as builder, builder.line_trace_scope(exclude_paths=(tmp_path,)):
+            larger(1, T.uint32)

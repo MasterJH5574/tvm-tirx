@@ -28,6 +28,7 @@ from tvm_tirx.ir import _prim_expr_overload
 
 from . import _ffi_api
 from .base import IRBuilder
+from .call_error import explain_call_error
 
 
 class LineTraceScope:
@@ -104,7 +105,8 @@ class LineTraceScope:
             raise
         return self
 
-    def __exit__(self, *_):
+    def __exit__(self, _type, value, _trace):
+        explain_call_error(value, exclude_paths=self.excluded)
         sys.settrace(self.previous_trace)
         traced = _prim_expr_overload._TRACED_USER_SOURCE  # pylint: disable=protected-access
         traced.stack = traced.stack[:-1]

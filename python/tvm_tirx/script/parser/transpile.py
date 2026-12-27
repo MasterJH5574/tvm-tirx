@@ -310,14 +310,13 @@ class IRBuilderTranspiler(ast.NodeTransformer):
                 arguments.append(ast.keyword("name_loc", name_loc))
             if value_loc is not None:
                 arguments.append(ast.keyword("value_loc", value_loc))
-        return ast.copy_location(
-            ast.Call(
-                ast.Attribute(ast.Name(namespace, ast.Load()), member, ast.Load()),
-                args,
-                arguments,
-            ),
-            node,
+        function = ast.copy_location(
+            ast.Attribute(ast.Name(namespace, ast.Load()), member, ast.Load()), node
         )
+        # Python locates a method call at the end of its attribute, which would be the last
+        # line of a source statement. Keep the generated call at the first one.
+        function.end_lineno, function.end_col_offset = function.lineno, function.col_offset
+        return ast.copy_location(ast.Call(function, args, arguments), node)
 
     def _call_dialect(
         self,
@@ -959,11 +958,14 @@ class IRBuilderTranspiler(ast.NodeTransformer):
                 # Builder:
                 #     y = X.bind_(value, name="y", loc=target_loc, value_loc=rhs_loc)
                 # -------------------------------------------------
+                # Binding an entered frame originates at the source as-target;
+                # its native loc argument still covers the statement.
                 value = (
                     self._call_dialect(
                         "bind_",
                         [value],
-                        statement,
+                        target,
+                        loc=self.module.make_loc_expr(statement),
                         name_loc=self.module.make_loc_expr(target),
                         keywords=keywords,
                         value_loc=value_loc,
@@ -973,10 +975,6 @@ class IRBuilderTranspiler(ast.NodeTransformer):
                         "bind_", [value], target, keywords=keywords, value_loc=value_loc
                     )
                 )
-            if frame_value:
-                # Binding an entered frame originates at the source as-target;
-                # retain the existing native loc argument while locating this call.
-                ast.copy_location(value, target)
             return [ast.copy_location(ast.Assign([target], value), statement)]
         if isinstance(target, ast.Attribute):
             # -------------------- Pattern --------------------
@@ -1418,10 +1416,15 @@ class IRBuilderTranspiler(ast.NodeTransformer):
             )
         else:
             self._raise_error(node.target, "Loop targets must be names or a flat tuple of names")
-        context = self._call_dialect("for_", [iterable], node, keywords={"names": names})
         # The generated iteration check originates at the source iterable, not
         # the final body line. Its native frame loc still covers the whole loop.
-        ast.copy_location(context, node.iter)
+        context = self._call_dialect(
+            "for_",
+            [iterable],
+            node.iter,
+            keywords={"names": names},
+            loc=self.module.make_loc_expr(node),
+        )
         # A sequence target unpacks stable frame.vars after entry, including a
         # one-dimensional loop whose public entry returns a scalar variable.
         frame = (

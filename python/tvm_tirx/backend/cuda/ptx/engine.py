@@ -899,34 +899,32 @@ class _InstrChain:
         while split > 0 and isinstance(args[split - 1], str):
             split -= 1
         trailing = args[split:]
-        args = args[:split]
+        operands = list(args[:split])
         if trailing:  # printed form: last trailing string is the marker
             *tokens, marker = trailing
             flags = marker.split(",") if marker else []
-            if "pred" in flags and pred is None and args:
-                args, pred = args[:-1], args[-1]
+            if "pred" in flags and pred is None and operands:
+                pred = operands.pop()
             if "keep" in flags:
                 preserve_dst = True
             # Put back what the printed text cannot carry: the sunk lanes
             # (which left no argument at all, so they are re-inserted first, in
             # ascending order, to restore the operand positions) and then the
             # register-class tags, whose indices are those same positions.
-            args = list(args)
             for flag in sorted(
                 (f for f in flags if f.startswith("s")), key=lambda flag: int(flag[1:])
             ):
-                args.insert(int(flag[1:]), SINK)
+                operands.insert(int(flag[1:]), SINK)
             for flag in flags:
                 if flag.startswith("p") and flag != "pred":
-                    args[int(flag[1:])] = PredArg(args[int(flag[1:])])
-            args = tuple(args)
+                    operands[int(flag[1:])] = PredArg(operands[int(flag[1:])])
         else:
             tokens = ()
         cands = self._cands
         for token in tokens:
             if token:
                 cands = _narrow(cands, token)
-        operands = args
+        operands = tuple(operands)
 
         hits, errors = [], []
         # `pred` is keyword-only. There used to be a fallback that read one

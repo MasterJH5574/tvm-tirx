@@ -34,8 +34,8 @@ inline IRModuleFrame FindModuleFrame(const ffi::String& method) {
       return frame.value();
     }
   } else {
-    TVM_FFI_THROW(ValueError) << "IRModule frame not find. Please ensure '" << method
-                              << "' is called under I.ir_module()";
+    TVM_FFI_THROW(ValueError) << "'" << method
+                              << "' must be called under I.ir_module(), but no module is open";
   }
   TVM_FFI_THROW(ValueError) << "'" << method << "' must be called immediately under I.ir_module()";
   throw;
@@ -71,8 +71,8 @@ inline IfFrame FindIfFrame(const ffi::String& method) {
                               << "), other frames (e.g. if/else/let) had been introduced since the "
                               << "If frame";
   } else {
-    TVM_FFI_THROW(ValueError) << "If frame not find. Please ensure '" << method
-                              << "' is called under T.if_()";
+    TVM_FFI_THROW(ValueError) << "'" << method
+                              << "' must be called under T.if_(), but no T.if_() is open";
   }
   throw;
 }

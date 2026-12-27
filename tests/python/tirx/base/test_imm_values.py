@@ -57,11 +57,7 @@ def test_tir_make_intimm(dtype, literals):
 )
 def test_tir_invalid_intimm(dtype, literals):
     for l in literals:
-        # Out-of-range positive literals raise a builtin ValueError from
-        # the IntImm range check; negative-into-unsigned raises an
-        # InternalError ("cannot make uint from negative value") mapped to
-        # RuntimeError. Accept either.
-        with pytest.raises((RuntimeError, ValueError)):
+        with pytest.raises(ValueError):
             tirx.const(l, dtype)
 
 

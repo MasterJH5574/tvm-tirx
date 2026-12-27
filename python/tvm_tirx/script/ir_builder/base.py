@@ -30,6 +30,7 @@ from tvm_tirx import ir
 from tvm_tirx.ir.location import UnknownLoc
 
 from . import _ffi_api
+from .call_error import explain_call_error
 
 
 def resolve_global_info_args(
@@ -175,6 +176,7 @@ class IRBuilder(tvm_ffi.Object):
         return self
 
     def __exit__(self, ptype, value, trace) -> None:  # pylint: disable=unused-argument
+        explain_call_error(value)
         _ffi_api.IRBuilderExit(self)  # type: ignore[attr-defined] # pylint: disable=no-member
 
     @staticmethod
